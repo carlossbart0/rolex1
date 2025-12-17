@@ -1,0 +1,364 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ==================== ENUMS ====================
+
+enum Role {
+  SUPER_ADMIN
+  ADMIN
+  REGIONAL_MANAGER
+  STORE_MANAGER
+  ASSISTANT_MANAGER
+  VIEWER
+}
+
+enum Permission {
+  // Tiendas
+  STORES_CREATE
+  STORES_EDIT
+  STORES_VIEW
+  STORES_DELETE
+  // Semanas
+  WEEKS_MANAGE
+  WEEKS_VIEW
+  // Daypart
+  DAYPART_MANAGE
+  DAYPART_VIEW
+  // Configuracion
+  CONFIG_TPHH
+  CONFIG_SALARIES
+  CONFIG_SYSTEM
+  // Nomina
+  PAYROLL_CALCULATE
+  PAYROLL_VIEW
+  // Horarios
+  SCHEDULE_CREATE
+  SCHEDULE_EDIT
+  SCHEDULE_VIEW
+  // Empleados
+  EMPLOYEES_MANAGE
+  EMPLOYEES_VIEW
+  // Importacion
+  IMPORT_DATA
+  // Reportes
+  REPORTS_VIEW
+  REPORTS_EXPORT
+  // Usuarios
+  USERS_MANAGE
+}
+
+enum ContractType {
+  HOURS_20
+  HOURS_30
+  HOURS_40
+  HOURS_48
+  FIXED
+}
+
+// ==================== AUTH & RBAC ====================
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  password      String
+  name          String
+  role          Role      @default(VIEWER)
+  active        Boolean   @default(true)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  assignedStores  UserStore[]
+  assignedRegions UserRegion[]
+  sessions        Session[]
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model UserStore {
+  userId  String
+  user    User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  storeId String
+  store   Store  @relation(fields: [storeId], references: [id], onDelete: Cascade)
+
+  @@id([userId, storeId])
+}
+
+model UserRegion {
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  region String
+
+  @@id([userId, region])
+}
+
+model RolePermission {
+  role       Role
+  permission Permission
+
+  @@id([role, permission])
+}
+
+// ==================== STORES ====================
+
+model Store {
+  id        String   @id @default(cuid())
+  code      String   @unique
+  name      String
+  address   String?
+  city      String?
+  region    String?
+  phone     String?
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  operatingHours  StoreOperatingHours?
+  tphhConfig      StoreTPHHConfig?
+  weeks           WeekData[]
+  daypartsHourly  DaypartHourly[]
+  dailySummaries  DaypartDailySummary[]
+  employees       Employee[]
+  schedules       Schedule[]
+  payrollCalcs    PayrollCalculation[]
+  userStores      UserStore[]
+}
+
+model StoreOperatingHours {
+  id        String @id @default(cuid())
+  storeId   String @unique
+  store     Store  @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  openTime  String @default("06:00")
+  closeTime String @default("23:00")
+
+  mondayOpen     String?
+  mondayClose    String?
+  tuesdayOpen    String?
+  tuesdayClose   String?
+  wednesdayOpen  String?
+  wednesdayClose String?
+  thursdayOpen   String?
+  thursdayClose  String?
+  fridayOpen     String?
+  fridayClose    String?
+  saturdayOpen   String?
+  saturdayClose  String?
+  sundayOpen     String?
+  sundayClose    String?
+}
+
+// ==================== WEEKS (52 semanas) ====================
+
+model WeekData {
+  id               String   @id @default(cuid())
+  storeId          String
+  store            Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  weekNumber       Int
+  year             Int
+  startDate        DateTime
+  endDate          DateTime
+  previousSales    Decimal  @default(0) @db.Decimal(12, 2)
+  currentSales     Decimal  @default(0) @db.Decimal(12, 2)
+  salesDiffAmount  Decimal  @default(0) @db.Decimal(12, 2)
+  salesDiffPercent Decimal  @default(0) @db.Decimal(8, 4)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  daypartsHourly DaypartHourly[]
+  dailySummaries DaypartDailySummary[]
+
+  @@unique([storeId, weekNumber, year])
+  @@index([storeId])
+  @@index([year, weekNumber])
+}
+
+// ==================== DAYPART (por hora 16-18 franjas) ====================
+
+model DaypartHourly {
+  id         String   @id @default(cuid())
+  storeId    String
+  store      Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  weekDataId String
+  weekData   WeekData @relation(fields: [weekDataId], references: [id], onDelete: Cascade)
+
+  dayOfWeek  Int
+  hour       Int
+  hourLabel  String
+
+  projectedSales        Decimal @default(0) @db.Decimal(12, 2)
+  projectedTransactions Int     @default(0)
+  projectedAvgTicket    Decimal @default(0) @db.Decimal(10, 2)
+
+  actualSales        Decimal? @db.Decimal(12, 2)
+  actualTransactions Int?
+  actualAvgTicket    Decimal? @db.Decimal(10, 2)
+
+  salesPercentOfDay       Decimal @default(0) @db.Decimal(8, 4)
+  transactionPercentOfDay Decimal @default(0) @db.Decimal(8, 4)
+
+  idealHours Decimal? @db.Decimal(8, 2)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([storeId, weekDataId, dayOfWeek, hour])
+  @@index([storeId, weekDataId])
+  @@index([weekDataId, dayOfWeek])
+}
+
+model DaypartDailySummary {
+  id         String   @id @default(cuid())
+  storeId    String
+  store      Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  weekDataId String
+  weekData   WeekData @relation(fields: [weekDataId], references: [id], onDelete: Cascade)
+  dayOfWeek  Int
+
+  totalProjectedSales        Decimal @default(0) @db.Decimal(12, 2)
+  totalProjectedTransactions Int     @default(0)
+
+  totalActualSales        Decimal? @db.Decimal(12, 2)
+  totalActualTransactions Int?
+
+  openingIdealHours Decimal @default(0) @db.Decimal(8, 2)
+  salesIdealHours   Decimal @default(0) @db.Decimal(8, 2)
+  closingIdealHours Decimal @default(0) @db.Decimal(8, 2)
+  totalIdealHours   Decimal @default(0) @db.Decimal(8, 2)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([storeId, weekDataId, dayOfWeek])
+  @@index([storeId, weekDataId])
+}
+
+// ==================== TPHH CONFIG ====================
+
+model StoreTPHHConfig {
+  id      String @id @default(cuid())
+  storeId String @unique
+  store   Store  @relation(fields: [storeId], references: [id], onDelete: Cascade)
+
+  tphhBase     Decimal @default(3) @db.Decimal(6, 2)
+  tphhOpening  Decimal @default(3) @db.Decimal(6, 2)
+  tphhClosing  Decimal @default(3) @db.Decimal(6, 2)
+  openingHours Decimal @default(2) @db.Decimal(6, 2)
+  closingHours Decimal @default(1.5) @db.Decimal(6, 2)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// ==================== POSITIONS & SALARIES ====================
+
+model Position {
+  id            String   @id @default(cuid())
+  name          String   @unique
+  code          String   @unique
+  baseSalary    Decimal  @db.Decimal(10, 2)
+  hourlyRate    Decimal? @db.Decimal(10, 2)
+  weeklyHours   Int
+  countsAsLabor Boolean  @default(true)
+  sortOrder     Int      @default(0)
+  active        Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  employees Employee[]
+}
+
+// ==================== EMPLOYEES ====================
+
+model Employee {
+  id            String       @id @default(cuid())
+  storeId       String
+  store         Store        @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  positionId    String
+  position      Position     @relation(fields: [positionId], references: [id])
+  code          String
+  firstName     String
+  lastName      String
+  email         String?
+  phone         String?
+  contractType  ContractType
+  contractHours Int
+  hireDate      DateTime?
+  active        Boolean      @default(true)
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  schedules Schedule[]
+
+  @@unique([storeId, code])
+  @@index([storeId])
+  @@index([positionId])
+}
+
+// ==================== SCHEDULES ====================
+
+model Schedule {
+  id           String   @id @default(cuid())
+  storeId      String
+  store        Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  employeeId   String
+  employee     Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  date         DateTime @db.Date
+  startTime    String?
+  endTime      String?
+  breakMinutes Int      @default(0)
+  isDayOff     Boolean  @default(false)
+  notes        String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([employeeId, date])
+  @@index([storeId, date])
+  @@index([employeeId, date])
+}
+
+// ==================== PAYROLL CALCULATION ====================
+
+model PayrollCalculation {
+  id         String   @id @default(cuid())
+  storeId    String
+  store      Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  weekNumber Int
+  year       Int
+
+  idealWeeklyHours      Decimal @db.Decimal(10, 2)
+  projectedWeeklySales  Decimal @db.Decimal(12, 2)
+  projectedMonthlySales Decimal @db.Decimal(12, 2)
+
+  assignedManagers      Int @default(0)
+  assignedSubManagers   Int @default(0)
+  assignedTrainers      Int @default(0)
+  assignedAssociates20h Int @default(0)
+  assignedAssociates30h Int @default(0)
+  assignedAssociates40h Int @default(0)
+  assignedPCD           Int @default(0)
+  assignedDrivers       Int @default(0)
+  assignedGuards        Int @default(0)
+
+  totalAssignedHours    Decimal @db.Decimal(10, 2)
+  hoursDifference       Decimal @db.Decimal(10, 2)
+  meetsIdealHours       Boolean
+  estimatedPayrollMonth Decimal @db.Decimal(12, 2)
+  payrollPercentOfSales Decimal @db.Decimal(8, 4)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([storeId, weekNumber, year])
+  @@index([storeId])
+}
